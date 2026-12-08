@@ -61,5 +61,17 @@
       "hint": "T2STAR RH hemisphere MRI. Assign exactly one of these eight tags.",
       "required": false
     }
+  ],
+  "stages": [
+    {
+      "name": "dl",
+      "displayname": "Deep learning segmentation",
+      "hint": "Tissue segmentation and atlas merges with the purple-mri deep learning models (GPU)."
+    },
+    {
+      "name": "surface",
+      "displayname": "Surface reconstruction and parcellation",
+      "hint": "Cortical surface reconstruction, surface parcellations and statistics, using the segmentation from the 'dl' stage."
+    }
   ]
 }
