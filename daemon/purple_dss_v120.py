@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Purple DSS 0.3.0: explicit contrast/hemisphere, Docker 1.2.1, six downloads."""
+"""Purple DSS 0.4.0: explicit contrast/hemisphere, Docker 1.2.1, six downloads."""
 import argparse
 import contextlib
 import datetime
@@ -19,7 +19,7 @@ import tempfile
 import time
 import zipfile
 
-VERSION = '0.3.0'
+VERSION = '0.4.0'
 IMAGE = 'pulks/docker_purple_mri@sha256:e39b799b305181f1ae7d0c9de491962b35f25a931b4b9b5bafb61680170818b2'
 IMAGE_ID = 'sha256:0fe139f16cdf97d570e58936f91d4a83c5a688c30fb8e603cd9af8ce24b34563'
 TAGS = {'InputMRI_'+c.upper()+'_'+h.upper(): (c, h)
