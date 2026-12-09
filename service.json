@@ -1,16 +1,14 @@
 {
-  "name": "purple",
+  "name": "purple-dl",
   "version": "0.4.0",
-  "shortdesc": "purple-mri: adult ex vivo segmentation, surfaces and parcellation",
-  "longdesc": "Process one adult ex vivo hemisphere with purple-mri Docker 1.2.0. Assign the main MRI to exactly ONE tag matching its contrast (T2w, CISS, FLASH or T2star) and hemisphere (LH or RH). Download six attachments containing segmentations, seven final atlas merges, surface parcellations, surfaces, statistics and reports. Extract them together and overlay the segmentations on your original MRI.",
+  "shortdesc": "purple-mri: adult ex vivo deep learning segmentation (no surfaces)",
+  "longdesc": "Deep learning tissue segmentation of one adult ex vivo hemisphere with purple-mri 1.2.1 (exvivo_dl). Assign the main MRI to exactly ONE tag matching its contrast (T2w, CISS, FLASH or T2star) and hemisphere (LH or RH). The result workspace adds the detailed tissue segmentation (11_final_merged, with labels) and, as an overlay, the surface reconstruction labels (12_surface_labels, codes 0-10). Surface reconstruction and parcellation are not run; use the purple service for those.",
   "url": "https://purple-mri.readthedocs.io/en/latest/",
   "author": "Pulkit Khandelwal",
   "keywords": [
     "purple-mri",
     "exvivo",
-    "segmentation",
-    "surface reconstruction",
-    "parcellation"
+    "segmentation"
   ],
   "tags": [
     {
@@ -60,18 +58,6 @@
       "type": "MainImage",
       "hint": "T2STAR RH hemisphere MRI. Assign exactly one of these eight tags.",
       "required": false
-    }
-  ],
-  "stages": [
-    {
-      "name": "dl",
-      "displayname": "Deep learning segmentation",
-      "hint": "Tissue segmentation and atlas merges with the purple-mri deep learning models (GPU)."
-    },
-    {
-      "name": "surface",
-      "displayname": "Surface reconstruction and parcellation",
-      "hint": "Cortical surface reconstruction, surface parcellations and statistics, using the segmentation from the 'dl' stage."
     }
   ]
 }
