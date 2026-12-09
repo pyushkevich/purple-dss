@@ -7,6 +7,9 @@ Service `purple` 0.4.0 has two stages (see `service.json`):
 | `dl` | Deep learning tissue segmentation (`purple-mri run exvivo_dl`), on a GPU | `purple_dl_dss.py` |
 | `surface` | Surface reconstruction, parcellation and atlas merges, on a CPU | not written yet |
 
+The branch `dl-only` of this repository is a single-stage variant, service `purple-dl`,
+which only runs the `dl` stage, with the same worker (`--dl-only`).
+
 The workers run as jobs of [dss-cluster-sched](https://github.com/pyushkevich/dss_cluster_sched)
 (0.2.0 or later, which supports stages), one ticket per job.
 
@@ -23,11 +26,18 @@ The workers run as jobs of [dss-cluster-sched](https://github.com/pyushkevich/ds
    While it runs, a watcher reads `timings/step_timings.tsv`, to which the container
    adds a row as each step finishes, and reports the ticket's progress (5% to 90%,
    weighted towards the nnU-Net predictions; `--progress-interval`, default 30 s).
-3. Attaches the detailed tissue segmentation (`dl/11_final_merged`) to the ticket log,
-   so the user has it before the surface stage finishes.
-4. Uploads the complete DL root (`dl/`, plus `purple_run.json`) as `purple_dl.tar.gz`
-   and passes the ticket on to the `surface` stage. The surface worker gets the archive
-   with `dssp_download_stage_results(ticket, 'dl', dir)` and uses it as `--dl-dir`.
+3. Uploads a result workspace (`ticket_<id>_result.itksnap`): the input workspace plus
+   - `dl/11_final_merged`, the detailed tissue segmentation, as a segmentation layer
+     tagged `PurpleFinalMerged`, with the purple label table
+     (`purple_exvivo_all_final_itksnap_labels.txt`, from purple-mri's `visualization/`);
+   - `dl/12_surface_labels`, the input of surface reconstruction, as an overlay tagged
+     `PurpleSurfaceLabels`. Its codes 0-10 are a different label scheme, and a
+     workspace has a single label table.
+4. With `--dl-only` (service `purple-dl`), marks the ticket successful: the workspace is
+   the result. Otherwise passes the ticket on to the `surface` stage, which gets the
+   workspace with `dssp_download_stage_results(ticket, 'dl', dir)`. The tagged MRI and
+   the two layers are all that `purple-mri run exvivo_surface --dl-dir` needs
+   (`<dl-dir>/11_final_merged/SUBJECT.nii.gz` and `<dl-dir>/12_surface_labels/SUBJECT.nii.gz`).
 
 If purple-mri fails, the last 200 lines of its output are attached to the ticket and
 the ticket is marked failed.
@@ -62,18 +72,24 @@ jobs:
       venv: /data/dss/purple-venv
     command: >-
       python /path/to/purple-dss/daemon/purple_dl_dss.py -s {server_url} -t {ticket}
-      --stage {stage} -w {workdir} --no-login --threads 8
+      --stage "{stage}" -w {workdir} --no-login --threads 8 {extra_args}
     defaults:
       workdir: /tmp/dss-purple-{server_key}-{ticket}
+      extra_args: ""
 
 services:
   purple-dl:
     name: purple
     stage: dl          # only tickets in the 'dl' stage
     job: purple-dl
+  purple-dl-only:
+    name: purple-dl    # the single-stage service from the dl-only branch
+    job: purple-dl
+    params: {extra_args: --dl-only}
 ```
 
-`--stage {stage}` makes the worker refuse a ticket that is not in the `dl` stage,
-for example if `stage: dl` is missing from the service entry. Run
+`--stage "{stage}"` makes the worker refuse a ticket that is not in the `dl` stage,
+for example if `stage: dl` is missing from the service entry. The quotes matter:
+`{stage}` is empty for a single-stage service, which only `--dl-only` accepts. Run
 `python purple_dl_dss.py --help` for the other options (`--gpus`, `--image`,
-`--keep-workdir`).
+`--labels`, `--keep-workdir`).

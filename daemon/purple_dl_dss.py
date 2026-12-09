@@ -3,14 +3,20 @@
 
 Meant to be run as a dss-cluster-sched job on a GPU node (see README.md in this
 directory). It downloads the ticket's workspace, finds the MRI by its tag
-(InputMRI_<CONTRAST>_<HEMI>), runs `purple-mri run exvivo_dl`, and passes the
-complete DL output on to the 'surface' stage:
+(InputMRI_<CONTRAST>_<HEMI>) and runs `purple-mri run exvivo_dl`. The result is the
+input workspace plus two layers:
 
-  - the DL output directory is uploaded as purple_dl.tar.gz, which the server keeps
-    for the 'surface' stage (dssp_download_stage_results(ticket, 'dl', ...));
-  - the detailed tissue segmentation is also attached to the ticket log, so the user
-    has it before the surface stage finishes;
-  - the ticket is passed on with dssp_complete_stage().
+  - dl/11_final_merged, the detailed tissue segmentation, as a segmentation with the
+    purple label table (tag PurpleFinalMerged);
+  - dl/12_surface_labels, the input of surface reconstruction, as an overlay: its
+    codes 0-10 are a different label scheme, and a workspace has one label table
+    (tag PurpleSurfaceLabels).
+
+These, with the tagged MRI, are all that the 'surface' stage needs (purple-mri's
+--dl-dir). With --dl-only (the single-stage purple-dl service), the workspace is
+the ticket's final result. Otherwise the ticket is passed on to the 'surface'
+stage with dssp_complete_stage(), which keeps the workspace for it
+(dssp_download_stage_results(ticket, 'dl', ...)).
 
 Requirements: itksnap-dss >= 0.4.0, purple-mri (the `purple-mri` command), and Docker
 with NVIDIA GPU support on the node.
@@ -22,7 +28,6 @@ import os
 import shutil
 import subprocess
 import sys
-import tarfile
 import tempfile
 import threading
 
@@ -32,7 +37,17 @@ from itksnap_dss.itksnap_ws import WorkspaceWrapper
 
 STAGE = 'dl'
 CASE = 'SUBJECT'          # purple-mri case name: input is SUBJECT_0000.nii.gz
-DL_ARCHIVE = 'purple_dl.tar.gz'
+RESULT_SUFFIX = '_result'  # result workspace: ticket_<id>_result.itksnap
+LABEL_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                          'purple_exvivo_all_final_itksnap_labels.txt')
+
+# DL outputs in the result workspace: (dl/ folder, role, tag, nickname). The workspace
+# has one label table, for 11_final_merged; 12_surface_labels uses other codes (0-10),
+# so it goes in as an overlay
+RESULT_LAYERS = [
+    ('11_final_merged', 'SegmentationRole', 'PurpleFinalMerged', 'purple tissue segmentation'),
+    ('12_surface_labels', 'OverlayRole', 'PurpleSurfaceLabels', 'purple surface reconstruction labels'),
+]
 TAIL_LINES = 200
 
 # Progress of the ticket's 'dl' stage: purple-mri runs from 5% to 90%, the rest is
@@ -197,9 +212,23 @@ def run_purple(cmd):
     return proc.wait(), ''.join(tail)
 
 
+def make_result_workspace(ws: WorkspaceWrapper, dl_dir: str, label_file: str, fn: str):
+    """Add the DL outputs, tagged, and the label table to the input workspace."""
+    for folder, role, tag, nickname in RESULT_LAYERS:
+        seg = os.path.join(dl_dir, folder, CASE + '.nii.gz')
+        if not os.path.exists(seg):
+            raise RuntimeError('purple-mri did not produce dl/%s' % folder)
+        key = ws.add_layer(role, seg)
+        ws.set_layer_nickname(key, nickname)
+        ws.add_tag(ws.get_layer_folder_by_key(key), tag)
+    ws.set_labels(label_file)
+    ws.save_workspace(fn)
+
+
 def handle_ticket(dss: DSSClient, ticket: int, workdir: str, threads: int, gpus: str,
                   image: str = None, keep_temp: bool = False,
-                  progress_interval: float = 30.0) -> bool:
+                  progress_interval: float = 30.0, dl_only: bool = False,
+                  label_file: str = LABEL_FILE) -> bool:
     print('Processing ticket %d, stage %s, in %s' % (ticket, STAGE, workdir), flush=True)
     input_dir, mri_dir, out_dir = (os.path.join(workdir, d) for d in ('input', 'mri', 'output'))
     try:
@@ -215,7 +244,8 @@ def handle_ticket(dss: DSSClient, ticket: int, workdir: str, threads: int, gpus:
             ws_files = [f.path for f in os.scandir(input_dir) if f.name.endswith('.itksnap')]
             if len(ws_files) != 1:
                 raise ValueError('Ticket does not contain an ITK-SNAP workspace')
-            mri, contrast, hemi = find_input(WorkspaceWrapper(ws_files[0]))
+            ws = WorkspaceWrapper(ws_files[0])
+            mri, contrast, hemi = find_input(ws)
 
             # purple-mri wants a 3-D <case>_0000.nii.gz in its own input directory (a
             # real file: it rejects symbolic links that point outside of it)
@@ -250,25 +280,22 @@ def handle_ticket(dss: DSSClient, ticket: int, workdir: str, threads: int, gpus:
                                    if rc != 0 else 'purple-mri exvivo_dl did not complete')
             dss.dssp_set_progress(ticket, PROGRESS_END)
 
-            # Give the user the detailed tissue segmentation right away
-            seg = os.path.join(dl_dir, '11_final_merged', CASE + '.nii.gz')
-            if os.path.exists(seg):
-                dss.dssp_attach(ticket, 'Tissue segmentation (purple_dl_segmentation.nii.gz)',
-                                seg, 'application/gzip')
-                dss.dssp_log(ticket, 'info', 'Deep learning segmentation complete; the tissue '
-                             'segmentation is attached. Surface reconstruction comes next.')
-
-            # Pass the complete DL output, and the run record, on to the surface stage
-            archive = os.path.join(workdir, DL_ARCHIVE)
-            with tarfile.open(archive, 'w:gz') as tar:
-                tar.add(dl_dir, arcname='dl')
-                run_json = os.path.join(out_dir, 'purple_run.json')
-                if os.path.exists(run_json):
-                    tar.add(run_json, arcname='purple_run.json')
-            dss.dssp_upload_files(ticket, [archive])
+            # The result: the input workspace with the segmentations and labels. It is
+            # saved next to the input workspace, so the input layers' paths still hold
+            fn_result = os.path.join(input_dir, 'purple_dl_result.itksnap')
+            make_result_workspace(ws, dl_dir, label_file, fn_result)
+            dss.dssp_upload_ticket(ticket, fn_result, RESULT_SUFFIX)
             dss.dssp_set_progress(ticket, 1.0)
-            dss.dssp_complete_stage(ticket)
-            print('Ticket %d passed on to the surface stage' % ticket, flush=True)
+            if dl_only:
+                dss.dssp_log(ticket, 'info', 'Deep learning segmentation complete. Download '
+                             'the result workspace (needs ITK-SNAP >= 4.6)')
+                dss.dssp_set_status(ticket, 'success')
+                print('Ticket %d done' % ticket, flush=True)
+            else:
+                dss.dssp_log(ticket, 'info', 'Deep learning segmentation complete; surface '
+                             'reconstruction comes next')
+                dss.dssp_complete_stage(ticket)
+                print('Ticket %d passed on to the surface stage' % ticket, flush=True)
             return True
 
         except Exception as e:
@@ -295,7 +322,12 @@ def main():
     p.add_argument('-t', '--ticket', type=int, required=True, help='DSS ticket number')
     p.add_argument('--stage', default=STAGE,
                    help="Stage of the ticket when it was claimed (dss-cluster-sched's {stage}); "
-                        "must be 'dl'")
+                        "must be 'dl', or empty with --dl-only")
+    p.add_argument('--dl-only', action='store_true',
+                   help='Only run the DL stage: the result workspace is the final result and '
+                        'the ticket is marked successful (the single-stage purple-dl service)')
+    p.add_argument('--labels', default=LABEL_FILE,
+                   help='ITK-SNAP label file for the result workspace (default: %(default)s)')
     p.add_argument('-w', '--workdir', help='Work directory (default: a new temporary directory)')
     p.add_argument('--keep-workdir', action='store_true', help='Keep the work directory')
     p.add_argument('--threads', type=int, default=8, help='CPU threads for purple-mri')
@@ -309,10 +341,13 @@ def main():
                    help="Use dss-cluster-sched's session instead of logging in")
     args = p.parse_args()
 
-    if args.stage != STAGE:
+    if args.stage != STAGE and not (args.dl_only and args.stage == ''):
         print("This script runs the '%s' stage, but the ticket was claimed in stage %r; "
-              "check the 'stage' of this service in the dss-cluster-sched config"
-              % (STAGE, args.stage), file=sys.stderr)
+              "check the 'stage' of this service in the dss-cluster-sched config (for a "
+              "service without stages, use --dl-only)" % (STAGE, args.stage), file=sys.stderr)
+        sys.exit(2)
+    if not os.path.exists(args.labels):
+        print('Label file not found: %s' % args.labels, file=sys.stderr)
         sys.exit(2)
 
     workdir = os.path.abspath(args.workdir) if args.workdir else \
@@ -328,7 +363,8 @@ def main():
 
     ok = handle_ticket(dss, args.ticket, workdir, threads=args.threads,
                        gpus=args.gpus or docker_gpus(), image=args.image,
-                       keep_temp=args.keep_workdir, progress_interval=args.progress_interval)
+                       keep_temp=args.keep_workdir, progress_interval=args.progress_interval,
+                       dl_only=args.dl_only, label_file=os.path.abspath(args.labels))
     sys.exit(0 if ok else 255)
 
 
