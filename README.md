@@ -106,8 +106,11 @@ The `.itksnap` workspace collects the image layers together; users do **not** ha
 ```text
 purple-dss/
 ├── service.json          # Public service description
-└── desc/
-    └── service.json      # DSS service descriptor
+├── desc/
+│   └── service.json      # DSS service descriptor
+└── daemon/
+    ├── README.md         # How the workers run (dss-cluster-sched configuration)
+    └── purple_dl_dss.py  # Worker for the 'dl' stage
 ```
 
 This repository defines the DSS-facing service interface. The image-processing implementation is part of [purple-mri](https://github.com/Pulkit-Khandelwal/purple-mri), and execution requires a separately running DSS provider connected to the DSS server. A public service description by itself does not run inference.

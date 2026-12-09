@@ -1,6 +1,6 @@
 {
   "name": "purple",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "shortdesc": "purple-mri: adult ex vivo segmentation, surfaces and parcellation",
   "longdesc": "Process one adult ex vivo hemisphere with purple-mri Docker 1.2.0. Assign the main MRI to exactly ONE tag matching its contrast (T2w, CISS, FLASH or T2star) and hemisphere (LH or RH). Download six attachments containing segmentations, seven final atlas merges, surface parcellations, surfaces, statistics and reports. Extract them together and overlay the segmentations on your original MRI.",
   "url": "https://purple-mri.readthedocs.io/en/latest/",
@@ -60,6 +60,18 @@
       "type": "MainImage",
       "hint": "T2STAR RH hemisphere MRI. Assign exactly one of these eight tags.",
       "required": false
+    }
+  ],
+  "stages": [
+    {
+      "name": "dl",
+      "displayname": "Deep learning segmentation",
+      "hint": "Tissue segmentation and atlas merges with the purple-mri deep learning models (GPU)."
+    },
+    {
+      "name": "surface",
+      "displayname": "Surface reconstruction and parcellation",
+      "hint": "Cortical surface reconstruction, surface parcellations and statistics, using the segmentation from the 'dl' stage."
     }
   ]
 }

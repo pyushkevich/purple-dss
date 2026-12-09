@@ -1,5 +1,9 @@
 # Purple MRI — ITK-SNAP DSS 0.3.0
 
+> **Note:** this guide describes service 0.3.0 and its single-machine provider
+> (`daemon/run_purple_dss_provider.sh`), which have been replaced in 0.4.0 by a
+> two-stage service run through dss-cluster-sched. See [daemon/README.md](../daemon/README.md).
+
 This service runs the adult ex vivo pipeline in Purple MRI Docker 1.2.0.
 Each ticket processes one hemisphere and one MRI contrast.
 
