@@ -26,6 +26,7 @@ import tarfile
 import tempfile
 import threading
 
+import SimpleITK as sitk
 from itksnap_dss.itksnap_dss import DSSClient
 from itksnap_dss.itksnap_ws import WorkspaceWrapper
 
@@ -162,6 +163,26 @@ class ProgressWatcher(threading.Thread):
         self.check()
 
 
+def write_3d_mri(src, dst):
+    """Write the MRI as the single-channel 3-D NIfTI image that purple-mri requires.
+    ITK-SNAP may save a layer as 4-D with one time point, or with one vector
+    component, and in any format it reads; purple-mri rejects all of these."""
+    img = sitk.ReadImage(src)
+    if img.GetNumberOfComponentsPerPixel() > 1:
+        raise ValueError('The MRI has %d components per voxel; purple needs a single-channel '
+                         'image' % img.GetNumberOfComponentsPerPixel())
+    if img.GetDimension() == 4:
+        if img.GetSize()[3] != 1:
+            raise ValueError('The MRI is a 4-D image with %d time points; purple needs a '
+                             'single 3-D image' % img.GetSize()[3])
+        img = sitk.Extract(img, list(img.GetSize()[:3]) + [0], [0, 0, 0, 0],
+                           sitk.ExtractImageFilterDirectionCollapseToSubmatrix)
+    if img.GetDimension() != 3 or min(img.GetSize()) < 2:
+        raise ValueError('The MRI must be a 3-D volume, got size %s'
+                         % 'x'.join(map(str, img.GetSize())))
+    sitk.WriteImage(img, dst, useCompression=True)
+
+
 def run_purple(cmd):
     """Run a command, echoing its output to the job log. Returns (exit code, the
     last lines of output)."""
@@ -195,12 +216,10 @@ def handle_ticket(dss: DSSClient, ticket: int, workdir: str, threads: int, gpus:
             if len(ws_files) != 1:
                 raise ValueError('Ticket does not contain an ITK-SNAP workspace')
             mri, contrast, hemi = find_input(WorkspaceWrapper(ws_files[0]))
-            if not mri.endswith('.nii.gz'):
-                raise ValueError('Expected the MRI as a .nii.gz file, got %s' % os.path.basename(mri))
 
-            # purple-mri wants <case>_0000.nii.gz in its own input directory (a copy:
-            # it rejects symbolic links that point outside of it)
-            shutil.copyfile(mri, os.path.join(mri_dir, CASE + '_0000.nii.gz'))
+            # purple-mri wants a 3-D <case>_0000.nii.gz in its own input directory (a
+            # real file: it rejects symbolic links that point outside of it)
+            write_3d_mri(mri, os.path.join(mri_dir, CASE + '_0000.nii.gz'))
             dss.dssp_log(ticket, 'info', 'Running purple-mri deep learning segmentation '
                          '(%s, %s hemisphere)' % (contrast.upper(), hemi.upper()))
             dss.dssp_set_progress(ticket, PROGRESS_START)
